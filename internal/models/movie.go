@@ -1,6 +1,10 @@
 package models
 
-import "time"
+import (
+	"fmt"
+	"strings"
+	"time"
+)
 
 // Movie statuses.
 const (
@@ -50,4 +54,26 @@ type Movie struct {
 	ErrorMessage      string    `json:"error_message,omitempty"`
 	AddedAt           time.Time `gorm:"not null;autoCreateTime" json:"added_at"`
 	UpdatedAt         time.Time `gorm:"not null;autoUpdateTime" json:"updated_at"`
+}
+
+// DownloadFilename names a movie file saved to someone's computer or phone:
+// "Title (Year)<suffix><ext>", e.g. "Heat (1995).mp4" or "Heat (1995) 480p.mp4".
+// Characters that file systems reject (/ \ : * ? " < > |) and control
+// characters become spaces, so the name works on macOS, Windows and iOS.
+func (m Movie) DownloadFilename(suffix, ext string) string {
+	name := strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || strings.ContainsRune(`/\:*?"<>|`, r) {
+			return ' '
+		}
+		return r
+	}, m.Title)
+	name = strings.Join(strings.Fields(name), " ")
+	name = strings.Trim(name, ". ")
+	if name == "" {
+		name = fmt.Sprintf("Movie %d", m.ID)
+	}
+	if m.Year > 0 {
+		name = fmt.Sprintf("%s (%d)", name, m.Year)
+	}
+	return name + suffix + ext
 }

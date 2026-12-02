@@ -65,8 +65,15 @@ export function movieStreamUrl(movieId: number): string {
   return `/Videos/movie-${movieId}/stream?static=true&${authQuery()}`;
 }
 
+/** Saves the movie's full-quality file, named "Title (Year).ext". */
 export function movieDownloadUrl(movieId: number): string {
   return `${movieStreamUrl(movieId)}&download=1`;
+}
+
+/** Saves the smaller 480p copy made for the player device, named
+ * "Title (Year) 480p.mp4". Only exists once playerStatus is "ready". */
+export function moviePlayerDownloadUrl(movieId: number): string {
+  return `/Videos/movie-${movieId}/player?download=1&${authQuery()}`;
 }
 
 export function moviePreviewUrl(movieId: number): string {

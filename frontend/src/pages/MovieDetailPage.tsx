@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { getThumbnailCandidates, useMovie, useRenameMovie, useSelectThumbnail, useSetDeviceSync } from "../hooks/useMovies";
-import { movieImageUrl, movieStreamUrl, movieDownloadUrl } from "../api/client";
+import { movieImageUrl, movieStreamUrl, movieDownloadUrl, moviePlayerDownloadUrl } from "../api/client";
 import type { ThumbnailCandidate } from "../api/types";
 import { useTranscodeProgress } from "../hooks/useTranscodeProgress";
 import { MatchPicker } from "../components/MatchPicker";
@@ -311,10 +311,22 @@ export function MovieDetailPage() {
                 </button>
                 <a
                   href={movieDownloadUrl(movie.id)}
+                  download
+                  title="Download the full-quality file"
                   className="rounded-sm bg-neutral-500/70 px-6 py-2.5 font-bold text-white transition hover:bg-neutral-500/50"
                 >
                   Download
                 </a>
+                {movie.playerStatus === "ready" && (
+                  <a
+                    href={moviePlayerDownloadUrl(movie.id)}
+                    download
+                    title="Download the smaller 480p copy"
+                    className="rounded-sm bg-neutral-500/70 px-6 py-2.5 font-bold text-white transition hover:bg-neutral-500/50"
+                  >
+                    Download 480p
+                  </a>
+                )}
                 <button
                   onClick={() => setDeviceSync.mutate(!movie.syncEnabled)}
                   disabled={setDeviceSync.isPending}

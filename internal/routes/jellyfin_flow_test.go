@@ -536,6 +536,37 @@ func TestPlayback(t *testing.T) {
 		}
 	})
 
+	t.Run("downloading a movie saves it under its title", func(t *testing.T) {
+		path := "/Videos/" + idToyStory + "/stream?static=true&download=1&api_key=" + url.QueryEscape(s.token)
+		r := s.get(path, noAuth)
+		if r.Status != http.StatusOK || !bytes.Equal(r.Body, s.movieFile) {
+			t.Fatalf("download: status=%d, %d bytes (want 200 and %d bytes)", r.Status, len(r.Body), len(s.movieFile))
+		}
+		if want := `attachment; filename="Toy Story (1995).mp4"`; r.Header.Get("Content-Disposition") != want {
+			t.Errorf("Content-Disposition = %q, want %q", r.Header.Get("Content-Disposition"), want)
+		}
+		if ct := r.Header.Get("Content-Type"); ct != "video/mp4" {
+			t.Errorf("Content-Type = %q, want video/mp4", ct)
+		}
+		// A large download can resume where it stopped.
+		part := s.get(path, noAuth, withHeader("Range", "bytes=1000-"))
+		if part.Status != http.StatusPartialContent || !bytes.Equal(part.Body, s.movieFile[1000:]) {
+			t.Errorf("resumed download: status=%d, %d bytes, want 206 and the rest of the file", part.Status, len(part.Body))
+		}
+
+		player := s.get("/Videos/"+idToyStory+"/player?download=1&api_key="+url.QueryEscape(s.token), noAuth)
+		if player.Status != http.StatusOK || len(player.Body) != 512 {
+			t.Fatalf("480p download: status=%d, %d bytes, want 200 and the 512-byte copy", player.Status, len(player.Body))
+		}
+		if want := `attachment; filename="Toy Story (1995) 480p.mp4"`; player.Header.Get("Content-Disposition") != want {
+			t.Errorf("480p Content-Disposition = %q, want %q", player.Header.Get("Content-Disposition"), want)
+		}
+
+		if r := s.get("/Videos/"+idToyStory+"/stream?static=true&download=1", noAuth); r.Status != http.StatusUnauthorized {
+			t.Errorf("download without a token = %d, want 401", r.Status)
+		}
+	})
+
 	t.Run("audio stream", func(t *testing.T) {
 		path := "/Audio/" + idTrack1 + "/stream?static=true&api_key=" + url.QueryEscape(s.token)
 		part := s.get(path, noAuth, withHeader("Range", "bytes=0-9"))

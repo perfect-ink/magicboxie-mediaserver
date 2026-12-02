@@ -27,3 +27,13 @@ MagicBoxie runs on two separate Raspberry Pis:
 The player is offline most of the time. Whenever it is on the home Wi-Fi it
 checks in with this server at `http://magicboxie.local`, registers itself and
 downloads any movies it doesn't have yet. Deploy each repo only to its own Pi.
+
+## Downloading movies
+
+Each movie's page has a **Download** button that saves the full-quality file
+as "Title (Year).mp4", and, once the 480p player copy is made, a
+**Download 480p** button for that smaller copy ("Title (Year) 480p.mp4").
+Both are `GET /Videos/movie-<id>/stream?download=1` and
+`GET /Videos/movie-<id>/player?download=1` with the session token as
+`?api_key=`, served with Range support so an interrupted download can resume.
+From outside the home network they need the password like the rest of the app.

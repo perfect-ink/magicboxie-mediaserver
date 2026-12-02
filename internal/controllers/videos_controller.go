@@ -109,12 +109,13 @@ func (vc *VideosController) Stream(c *gin.Context) {
 	// Use the currently playable file's own extension for Content-Type
 	// detection -- OriginalFilename is a historical record and may have a
 	// stale extension (e.g. .mkv) once a transcode has replaced the file.
-	ServeFileRange(c, fullPath, filepath.Base(movie.PlayableRelpath))
+	ServeFileRange(c, fullPath, movie.DownloadFilename("", filepath.Ext(movie.PlayableRelpath)))
 }
 
 // Player serves a movie's 480p copy made for magicboxie-player (a
 // MagicBoxie extension; see Movie.PlayerStatus), with Range support like
-// Stream. 409 until the copy is ready.
+// Stream (and ?download=1 like Stream, for saving it to a phone or
+// computer). 409 until the copy is ready.
 func (vc *VideosController) Player(c *gin.Context) {
 	id, ok := parseItemID(c.Param("itemId"), "movie")
 	if !ok {
@@ -131,5 +132,5 @@ func (vc *VideosController) Player(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "player copy is not ready yet"})
 		return
 	}
-	ServeFileRange(c, transcode.PlayerCopyPath(vc.dataDir, movie.ID), "player.mp4")
+	ServeFileRange(c, transcode.PlayerCopyPath(vc.dataDir, movie.ID), movie.DownloadFilename(" 480p", ".mp4"))
 }
