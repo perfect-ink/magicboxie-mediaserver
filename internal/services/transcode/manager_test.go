@@ -88,25 +88,50 @@ func TestCopiesForThePlayerGoBeforeTheBacklog(t *testing.T) {
 	gdb.Model(&later).Update("sync_enabled", true)
 	m.EnqueuePlayer(later.ID)
 
-	ctx := context.Background()
-	waitFor := func(ch chan queuedJob, n int) {
-		deadline := time.Now().Add(2 * time.Second)
-		for len(ch) < n && time.Now().Before(deadline) {
-			time.Sleep(5 * time.Millisecond)
+	m.Enqueue(100)
+	checkOrder(t, m, synced.ID, later.ID, 100, backlog.ID)
+}
+
+func checkOrder(t *testing.T, m *Manager, ids ...uint) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	for i, id := range ids {
+		job, ok := m.next(ctx)
+		if !ok || job.movieID != id {
+			t.Fatalf("job %d: got %+v, ok=%v, want movie %d", i, job, ok, id)
 		}
 	}
-	waitFor(m.syncQueue, 2)
-	waitFor(m.playerQueue, 2)
+	for i := range m.pending {
+		if m.pending[i].Len() != 0 {
+			t.Fatalf("duplicate jobs left in queue %d", i)
+		}
+	}
+}
 
-	first, _ := m.next(ctx)
-	second, _ := m.next(ctx)
-	got := map[uint]bool{first.movieID: true, second.movieID: true}
-	if !got[synced.ID] || !got[later.ID] {
-		t.Errorf("first two jobs = %d, %d; want the movies marked for the player (%d, %d)",
-			first.movieID, second.movieID, synced.ID, later.ID)
+func TestRestorePrioritizesSelectedCopiesOverInterruptedTranscodes(t *testing.T) {
+	gdb, err := db.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
-	third, _ := m.next(ctx)
-	if third.movieID != backlog.ID && third.movieID != later.ID {
-		t.Errorf("third job = %d, want a backlog movie", third.movieID)
+	full := models.Movie{Title: "Full", SourceRelpath: "full.mkv", Status: models.MovieStatusTranscoding}
+	background := models.Movie{Title: "Background", SourceRelpath: "bg.mp4", Status: models.MovieStatusReady}
+	selected := models.Movie{Title: "Selected", SourceRelpath: "sync.mp4", Status: models.MovieStatusReady, SyncEnabled: true}
+	for _, movie := range []*models.Movie{&full, &background, &selected} {
+		if err := gdb.Create(movie).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
+	for _, job := range []models.Job{
+		{MovieID: full.ID, Type: models.JobTypeTranscode, Status: models.JobStatusRunning},
+		{MovieID: background.ID, Type: models.JobTypePlayerTranscode, Status: models.JobStatusQueued},
+		{MovieID: selected.ID, Type: models.JobTypePlayerTranscode, Status: models.JobStatusQueued},
+	} {
+		if err := gdb.Create(&job).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := NewManager(gdb, t.TempDir(), t.TempDir(), "veryfast", 23, 1, nil)
+	m.restoreQueue()
+	checkOrder(t, m, selected.ID, full.ID, background.ID)
 }

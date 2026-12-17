@@ -7,6 +7,7 @@ package transcode
 
 import (
 	"bufio"
+	"container/list"
 	"context"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -70,9 +72,23 @@ type Manager struct {
 	hub           *events.Hub
 	gate          *Gate // optional; pauses work during playback or overheating
 
-	queue       chan queuedJob // full transcodes awaiting a worker (always served first)
-	syncQueue   chan queuedJob // 480p copies of movies marked for the player: it waits on these, so they go next
-	playerQueue chan queuedJob // the rest of the 480p backlog: background work, only run when nothing else is waiting
+	// Pick a job only when a worker can actually start it. wake coalesces
+	// notifications, so restoring a large queue never blocks on a worker.
+	mu      sync.Mutex
+	wake    chan struct{}
+	pending [3]list.List
+	waiting map[queuedJob]queueEntry
+}
+
+const (
+	syncCopy = iota
+	fullTranscode
+	backgroundCopy
+)
+
+type queueEntry struct {
+	priority int
+	elem     *list.Element
 }
 
 type queuedJob struct {
@@ -151,9 +167,8 @@ func NewManager(db *gorm.DB, moviesDir, dataDir, preset string, crf, maxConcurre
 		crf:           crf,
 		maxConcurrent: maxConcurrent,
 		hub:           hub,
-		queue:         make(chan queuedJob, 256),
-		syncQueue:     make(chan queuedJob, 4096),
-		playerQueue:   make(chan queuedJob, 4096),
+		wake:          make(chan struct{}, 1),
+		waiting:       make(map[queuedJob]queueEntry),
 	}
 }
 
@@ -161,8 +176,28 @@ func NewManager(db *gorm.DB, moviesDir, dataDir, preset string, crf, maxConcurre
 // by a previous process (a "running" job means the server crashed mid
 // encode; it's reset to queued and re-run from scratch).
 func (m *Manager) Start(ctx context.Context) {
+	// Load every priority before workers can claim an interrupted full encode.
+	m.restoreQueue()
+	for i := 0; i < m.maxConcurrent; i++ {
+		go m.worker(ctx)
+	}
+	go func() {
+		ticker := time.NewTicker(playerSweepInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				m.sweepPlayerCopies()
+			}
+		}
+	}()
+}
+
+func (m *Manager) restoreQueue() {
 	var staleJobs []models.Job
-	m.db.Where("status IN ?", []string{models.JobStatusQueued, models.JobStatusRunning}).Find(&staleJobs)
+	m.db.Where("status IN ?", []string{models.JobStatusQueued, models.JobStatusRunning}).Order("id ASC").Find(&staleJobs)
 	for _, job := range staleJobs {
 		if job.Status == models.JobStatusRunning {
 			m.db.Model(&models.Job{}).Where("id = ?", job.ID).Updates(map[string]interface{}{
@@ -186,33 +221,16 @@ func (m *Manager) Start(ctx context.Context) {
 		}
 	}
 
-	for i := 0; i < m.maxConcurrent; i++ {
-		go m.worker(ctx)
-	}
-
 	for _, job := range staleJobs {
+		priority := fullTranscode
 		if job.Type == models.JobTypePlayerTranscode {
 			var movie models.Movie
 			m.db.First(&movie, job.MovieID)
-			m.playerQueueFor(movie) <- queuedJob{movieID: job.MovieID, jobType: job.Type}
-		} else {
-			m.queue <- queuedJob{movieID: job.MovieID, jobType: job.Type}
+			priority = playerPriority(movie)
 		}
+		m.schedule(queuedJob{movieID: job.MovieID, jobType: job.Type}, priority)
 	}
-
 	m.sweepPlayerCopies()
-	go func() {
-		ticker := time.NewTicker(playerSweepInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				m.sweepPlayerCopies()
-			}
-		}
-	}()
 }
 
 // sweepPlayerCopies queues a 480p copy for every ready movie still missing
@@ -236,25 +254,21 @@ func (m *Manager) Enqueue(movieID uint) {
 		log.Printf("transcode: failed to create job for movie %d: %v", movieID, err)
 		return
 	}
-	m.queue <- queuedJob{movieID: movieID, jobType: models.JobTypeTranscode}
+	m.schedule(queuedJob{movieID: movieID, jobType: models.JobTypeTranscode}, fullTranscode)
 }
 
-// playerQueueFor picks the queue for a movie's 480p copy: movies marked
-// for the player skip ahead of the library-wide backlog, since the player
-// downloads nothing new until its copy is ready.
-func (m *Manager) playerQueueFor(movie models.Movie) chan queuedJob {
+func playerPriority(movie models.Movie) int {
 	if movie.SyncEnabled {
-		return m.syncQueue
+		return syncCopy
 	}
-	return m.playerQueue
+	return backgroundCopy
 }
 
 // EnqueuePlayer queues the 480p copy magicboxie-player downloads, for a
 // ready movie that doesn't have a current one yet. A no-op otherwise,
 // so it's safe to call whenever a movie might have become eligible. A
 // movie just marked for the player whose copy already sits in the backlog
-// is moved up to the sync queue (the later backlog entry finds no queued
-// job and is skipped).
+// is moved up to the sync queue.
 func (m *Manager) EnqueuePlayer(movieID uint) {
 	var movie models.Movie
 	if err := m.db.First(&movie, movieID).Error; err != nil {
@@ -275,7 +289,7 @@ func (m *Manager) EnqueuePlayer(movieID uint) {
 				Where("movie_id = ? AND type = ? AND status = ?", movieID, models.JobTypePlayerTranscode, models.JobStatusQueued).
 				Count(&queued)
 			if queued > 0 {
-				go func() { m.syncQueue <- queuedJob{movieID: movieID, jobType: models.JobTypePlayerTranscode} }()
+				m.schedule(queuedJob{movieID: movieID, jobType: models.JobTypePlayerTranscode}, syncCopy)
 			}
 		}
 		return
@@ -286,56 +300,69 @@ func (m *Manager) EnqueuePlayer(movieID uint) {
 		return
 	}
 	m.db.Model(&movie).Update("player_status", models.PlayerStatusPending)
-	// Called from workers too (after a transcode finishes): never block one
-	// on its own full queue.
-	queue := m.playerQueueFor(movie)
-	go func() { queue <- queuedJob{movieID: movieID, jobType: models.JobTypePlayerTranscode} }()
+	m.schedule(queuedJob{movieID: movieID, jobType: models.JobTypePlayerTranscode}, playerPriority(movie))
+}
+
+func (m *Manager) schedule(job queuedJob, priority int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if old, ok := m.waiting[job]; ok {
+		if priority >= old.priority {
+			return
+		}
+		m.pending[old.priority].Remove(old.elem)
+	}
+	m.waiting[job] = queueEntry{priority, m.pending[priority].PushBack(job)}
+	m.notify()
+}
+
+func (m *Manager) notify() {
+	select {
+	case m.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (m *Manager) worker(ctx context.Context) {
-	run := func(queued queuedJob) {
-		if queued.jobType == models.JobTypePlayerTranscode {
-			m.processPlayer(ctx, queued.movieID)
-		} else {
-			m.process(ctx, queued.movieID)
-		}
-	}
 	for {
-		if !m.waitForClear(ctx) {
-			return
-		}
-		queued, ok := m.next(ctx)
+		job, ok := m.next(ctx)
 		if !ok {
 			return
 		}
-		run(queued)
+		if job.jobType == models.JobTypePlayerTranscode {
+			m.processPlayer(ctx, job.movieID)
+		} else {
+			m.process(ctx, job.movieID)
+		}
 	}
 }
 
-// next waits for the next job, by priority: a waiting transcode, then a
-// copy the player is waiting on, then the 480p backlog - so a new upload or
-// a movie just marked for the player never queues behind hundreds of
-// background copies. False means ctx ended.
+// next selects FIFO within each priority, after playback and thermal pauses.
+// An encode already running is never interrupted to make room for a new job.
 func (m *Manager) next(ctx context.Context) (queuedJob, bool) {
-	select {
-	case queued := <-m.queue:
-		return queued, true
-	default:
-	}
-	select {
-	case queued := <-m.syncQueue:
-		return queued, true
-	default:
-	}
-	select {
-	case <-ctx.Done():
-		return queuedJob{}, false
-	case queued := <-m.queue:
-		return queued, true
-	case queued := <-m.syncQueue:
-		return queued, true
-	case queued := <-m.playerQueue:
-		return queued, true
+	for {
+		select {
+		case <-ctx.Done():
+			return queuedJob{}, false
+		case <-m.wake:
+		}
+		if !m.waitForClear(ctx) || ctx.Err() != nil {
+			return queuedJob{}, false
+		}
+		m.mu.Lock()
+		for i := range m.pending {
+			queue := &m.pending[i]
+			if elem := queue.Front(); elem != nil {
+				job := queue.Remove(elem).(queuedJob)
+				delete(m.waiting, job)
+				if len(m.waiting) > 0 {
+					m.notify()
+				}
+				m.mu.Unlock()
+				return job, true
+			}
+		}
+		m.mu.Unlock()
 	}
 }
 
@@ -427,8 +454,7 @@ func (m *Manager) processPlayer(ctx context.Context, movieID uint) {
 	var job models.Job
 	if err := m.db.Where("movie_id = ? AND type = ? AND status = ?", movieID, models.JobTypePlayerTranscode, models.JobStatusQueued).
 		Order("created_at desc").Limit(1).Find(&job).Error; err != nil || job.ID == 0 {
-		// Already run from the other queue (a movie moved up to the sync
-		// queue leaves its backlog entry behind).
+		// The job may already have been claimed or completed.
 		return
 	}
 
