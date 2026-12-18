@@ -40,7 +40,7 @@ const playerSweepInterval = 10 * time.Minute
 // PlayerCopyVersion identifies the current PlayerFFmpegArgs. Bump it when
 // the encoding changes: ready copies made with an older version are re-made
 // by the sweep, and the player re-downloads them (MagicBoxiePlayerVersion).
-const PlayerCopyVersion = 2
+const PlayerCopyVersion = 3
 
 // PlayerFFmpegArgs is the video/audio encoding for magicboxie-player's copy:
 // progressive (interlaced sources are deinterlaced), fitted inside the
@@ -49,9 +49,16 @@ const PlayerCopyVersion = 2
 // Zero can play smoothly. Version 1 kept the height at 480 whatever the
 // width, so a 2.39:1 movie came out 1152x480: over twice the pixels the
 // screen shows, which the Pi then had to decode and scale down, and played
-// choppy.
+// choppy. Version 2 fitted the stored frame, not the picture: an anamorphic
+// source (a 16:9 DVD is stored 720x480 and stretched wide on playback) kept
+// its 720x480 frame and only a sample-aspect flag saying how to stretch it,
+// so it showed squashed wherever that flag is ignored. Version 3 fits the
+// display aspect ratio (dar) inside 720x480 in square pixels (setsar=1), so
+// every copy has its true shape whatever plays it.
 var PlayerFFmpegArgs = []string{
-	"-vf", "bwdif=deint=interlaced,scale=w='min(720,iw)':h='min(480,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+	"-vf", "bwdif=deint=interlaced," +
+		"scale=w='2*round(min(min(iw*sar,720),480*dar)/2)':h='2*round(min(min(ih,480),720/dar)/2)'," +
+		"setsar=1",
 	"-c:v", "libx264",
 	"-profile:v", "baseline",
 	"-level", "3.1",
