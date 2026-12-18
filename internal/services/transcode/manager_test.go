@@ -58,7 +58,7 @@ func TestPlayerCopyFitsThePlayerScreen(t *testing.T) {
 			"-vf", "setsar="+tc.sar, "-t", "0.2", src).CombinedOutput(); err != nil {
 			t.Fatalf("making source: %v: %s", err, b)
 		}
-		args := append([]string{"-loglevel", "error", "-i", src}, PlayerFFmpegArgs...)
+		args := append([]string{"-loglevel", "error", "-i", src}, PlayerFFmpegArgs("")...)
 		if b, err := exec.Command("ffmpeg", append(args, out)...).CombinedOutput(); err != nil {
 			t.Fatalf("encoding %s: %v: %s", tc.src, err, b)
 		}

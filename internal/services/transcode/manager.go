@@ -40,7 +40,7 @@ const playerSweepInterval = 10 * time.Minute
 // PlayerCopyVersion identifies the current PlayerFFmpegArgs. Bump it when
 // the encoding changes: ready copies made with an older version are re-made
 // by the sweep, and the player re-downloads them (MagicBoxiePlayerVersion).
-const PlayerCopyVersion = 3
+const PlayerCopyVersion = 4
 
 // PlayerFFmpegArgs is the video/audio encoding for magicboxie-player's copy:
 // progressive (interlaced sources are deinterlaced), fitted inside the
@@ -54,18 +54,26 @@ const PlayerCopyVersion = 3
 // its 720x480 frame and only a sample-aspect flag saying how to stretch it,
 // so it showed squashed wherever that flag is ignored. Version 3 fits the
 // display aspect ratio (dar) inside 720x480 in square pixels (setsar=1), so
-// every copy has its true shape whatever plays it.
-var PlayerFFmpegArgs = []string{
-	"-vf", "bwdif=deint=interlaced," +
-		"scale=w='2*round(min(min(iw*sar,720),480*dar)/2)':h='2*round(min(min(ih,480),720/dar)/2)'," +
-		"setsar=1",
-	"-c:v", "libx264",
-	"-profile:v", "baseline",
-	"-level", "3.1",
-	"-pix_fmt", "yuv420p", // Baseline is 8-bit 4:2:0 only (10-bit/4:4:4 sources)
-	"-c:a", "aac",
-	"-b:a", "128k",
-	"-ac", "2",
+// every copy has its true shape whatever plays it. Version 4 also drops
+// black bars baked into the source (crop, from detectBars) before fitting,
+// so the picture fills as much of the screen as its shape allows.
+func PlayerFFmpegArgs(crop string) []string {
+	vf := "bwdif=deint=interlaced,"
+	if crop != "" {
+		vf += crop + ","
+	}
+	vf += "scale=w='2*round(min(min(iw*sar,720),480*dar)/2)':h='2*round(min(min(ih,480),720/dar)/2)'," +
+		"setsar=1"
+	return []string{
+		"-vf", vf,
+		"-c:v", "libx264",
+		"-profile:v", "baseline",
+		"-level", "3.1",
+		"-pix_fmt", "yuv420p", // Baseline is 8-bit 4:2:0 only (10-bit/4:4:4 sources)
+		"-c:a", "aac",
+		"-b:a", "128k",
+		"-ac", "2",
+	}
 }
 
 type Manager struct {
@@ -472,7 +480,12 @@ func (m *Manager) processPlayer(ctx context.Context, movieID uint) {
 	tmpOutPath := strings.TrimSuffix(finalPath, ".mp4") + ".partial.mp4"
 	err := os.MkdirAll(filepath.Dir(finalPath), 0o755)
 	if err == nil {
-		err = m.runFFmpeg(ctx, &job, &movie, filepath.Join(m.moviesDir, movie.PlayableRelpath), tmpOutPath, PlayerFFmpegArgs)
+		srcPath := filepath.Join(m.moviesDir, movie.PlayableRelpath)
+		crop := detectBars(ctx, srcPath)
+		if crop != "" {
+			log.Printf("transcode: movie %d has baked-in black bars, player copy uses %s", movie.ID, crop)
+		}
+		err = m.runFFmpeg(ctx, &job, &movie, srcPath, tmpOutPath, PlayerFFmpegArgs(crop))
 	}
 	if err == nil {
 		err = os.Rename(tmpOutPath, finalPath)
