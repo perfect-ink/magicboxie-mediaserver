@@ -42,15 +42,15 @@ func TestPlayerCopyFitsThePlayerScreen(t *testing.T) {
 		t.Skip("ffmpeg not installed")
 	}
 	for _, tc := range []struct{ src, sar, want string }{
-		{"1920x800", "1", "720x300"},    // 2.39:1 scope
-		{"1920x1080", "1", "720x406"},   // 16:9
+		{"1920x800", "1", "720x342"},    // 2.39:1 scope, sides trimmed
+		{"1920x1080", "1", "720x460"},   // 16:9, sides trimmed
 		{"1440x1080", "1", "640x480"},   // 4:3
-		{"640x360", "1", "640x360"},     // never upscaled
+		{"640x360", "1", "562x360"},     // never upscaled, only trimmed
 		{"1080x1920", "1", "270x480"},   // portrait
-		{"720x480", "32/27", "720x406"}, // anamorphic 16:9 DVD
+		{"720x480", "32/27", "720x462"}, // anamorphic 16:9 DVD
 		{"720x480", "8/9", "640x480"},   // 4:3 DVD
-		{"1440x1080", "4/3", "720x406"}, // anamorphic HDV 16:9
-		{"720x576", "64/45", "720x406"}, // anamorphic 16:9 PAL DVD
+		{"1440x1080", "4/3", "720x460"}, // anamorphic HDV 16:9
+		{"720x576", "64/45", "720x462"}, // anamorphic 16:9 PAL DVD
 	} {
 		dir := t.TempDir()
 		src, out := filepath.Join(dir, "src.mp4"), filepath.Join(dir, "out.mp4")

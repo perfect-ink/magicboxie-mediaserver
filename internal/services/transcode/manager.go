@@ -40,7 +40,16 @@ const playerSweepInterval = 10 * time.Minute
 // PlayerCopyVersion identifies the current PlayerFFmpegArgs. Bump it when
 // the encoding changes: ready copies made with an older version are re-made
 // by the sweep, and the player re-downloads them (MagicBoxiePlayerVersion).
-const PlayerCopyVersion = 4
+const PlayerCopyVersion = 5
+
+// playerSideTrim cuts up to 6% off each side of a picture wider than 4:3
+// (keeping the middle 88% of its width, but never narrower than 4:3), so a
+// widescreen movie leaves smaller black bars on the car's 4:3 screen: a
+// 16:9 movie fills about 85% of it instead of 75%, a 2.39:1 one about 63%
+// instead of 56%. Like the 14:9 compromise TV used for widescreen on 4:3
+// sets; nothing is stretched. Alex chose this over keeping the whole picture
+// or cropping to fill the screen (2026-12-18).
+const playerSideTrim = "crop=w='min(iw,2*trunc(max(iw*0.88,ih*4/3/sar)/2))':h=ih"
 
 // PlayerFFmpegArgs is the video/audio encoding for magicboxie-player's copy:
 // progressive (interlaced sources are deinterlaced), fitted inside the
@@ -56,13 +65,14 @@ const PlayerCopyVersion = 4
 // display aspect ratio (dar) inside 720x480 in square pixels (setsar=1), so
 // every copy has its true shape whatever plays it. Version 4 also drops
 // black bars baked into the source (crop, from detectBars) before fitting,
-// so the picture fills as much of the screen as its shape allows.
+// so the picture fills as much of the screen as its shape allows. Version 5
+// trims the sides of pictures wider than 4:3 (see playerSideTrim).
 func PlayerFFmpegArgs(crop string) []string {
 	vf := "bwdif=deint=interlaced,"
 	if crop != "" {
 		vf += crop + ","
 	}
-	vf += "scale=w='2*round(min(min(iw*sar,720),480*dar)/2)':h='2*round(min(min(ih,480),720/dar)/2)'," +
+	vf += playerSideTrim + ",scale=w='2*round(min(min(iw*sar,720),480*dar)/2)':h='2*round(min(min(ih,480),720/dar)/2)'," +
 		"setsar=1"
 	return []string{
 		"-vf", vf,

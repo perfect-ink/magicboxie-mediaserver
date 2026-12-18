@@ -47,9 +47,9 @@ func TestPlayerCopyDropsBakedInBars(t *testing.T) {
 		t.Skip("ffmpeg not installed")
 	}
 	for _, tc := range []struct{ name, picture, pad, want string }{
-		{"scope movie letterboxed in 16:9", "1920x800", "1920:1080:0:140", "720x300"},
+		{"scope movie letterboxed in 16:9", "1920x800", "1920:1080:0:140", "720x342"},
 		{"4:3 show pillarboxed in 16:9", "1440x1080", "1920:1080:240:0", "640x480"},
-		{"no bars", "1920x1080", "1920:1080:0:0", "720x406"},
+		{"no bars", "1920x1080", "1920:1080:0:0", "720x460"},
 	} {
 		dir := t.TempDir()
 		src, out := filepath.Join(dir, "src.mp4"), filepath.Join(dir, "out.mp4")
