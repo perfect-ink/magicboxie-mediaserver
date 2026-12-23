@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"log"
 	"mime"
 	"net/http"
 	"os"
@@ -17,6 +18,7 @@ import (
 func ServeFileRange(c *gin.Context, filePath, downloadName string) {
 	f, err := os.Open(filePath)
 	if err != nil {
+		log.Printf("stream: can't open %s: %v", filePath, err)
 		c.JSON(http.StatusNotFound, gin.H{"error": "file not found"})
 		return
 	}

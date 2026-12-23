@@ -263,6 +263,17 @@ func (m *Manager) restoreQueue() {
 // by an older PlayerCopyVersion. EnqueuePlayer skips movies that already have
 // an active job, so this is safe to repeat.
 func (m *Manager) sweepPlayerCopies() {
+	// Before the fix that keeps old copies ready while they're re-made,
+	// a re-make marked them pending. Any pending movie that was made before
+	// (player_version > 0) and whose file is still there is ready again.
+	var remaking []models.Movie
+	m.db.Where("player_status = ? AND player_version > 0", models.PlayerStatusPending).Find(&remaking)
+	for _, movie := range remaking {
+		if _, err := os.Stat(PlayerCopyPath(m.dataDir, movie.ID)); err == nil {
+			m.db.Model(&movie).Update("player_status", models.PlayerStatusReady)
+		}
+	}
+
 	var needPlayerCopy []models.Movie
 	m.db.Where("status = ? AND (player_status IN ? OR (player_status = ? AND player_version < ?))",
 		models.MovieStatusReady, []string{"", models.PlayerStatusPending},

@@ -2,6 +2,7 @@ package transcode
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -152,4 +153,36 @@ func TestRestorePrioritizesSelectedCopiesOverInterruptedTranscodes(t *testing.T)
 	m := NewManager(gdb, t.TempDir(), t.TempDir(), "veryfast", 23, 1, nil)
 	m.restoreQueue()
 	checkOrder(t, m, selected.ID, full.ID, background.ID)
+}
+
+func TestSweepRestoresOldCopiesLeftPending(t *testing.T) {
+	gdb, err := db.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataDir := t.TempDir()
+	withFile := models.Movie{Title: "Moana", OriginalFilename: "a.mkv", SourceRelpath: "a.mkv",
+		Status: models.MovieStatusReady, PlayerStatus: models.PlayerStatusPending, PlayerVersion: PlayerCopyVersion - 1}
+	neverMade := models.Movie{Title: "Up", OriginalFilename: "b.mkv", SourceRelpath: "b.mkv",
+		Status: models.MovieStatusReady, PlayerStatus: models.PlayerStatusPending}
+	gdb.Create(&withFile)
+	gdb.Create(&neverMade)
+	if err := os.MkdirAll(filepath.Join(dataDir, "player"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(PlayerCopyPath(dataDir, withFile.ID), []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	m := NewManager(gdb, t.TempDir(), dataDir, "veryfast", 23, 1, nil)
+	m.sweepPlayerCopies()
+
+	gdb.First(&withFile, withFile.ID)
+	gdb.First(&neverMade, neverMade.ID)
+	if withFile.PlayerStatus != models.PlayerStatusReady {
+		t.Errorf("old copy on disk = %q, want ready again (re-made in the background)", withFile.PlayerStatus)
+	}
+	if neverMade.PlayerStatus != models.PlayerStatusPending {
+		t.Errorf("never-made copy = %q, want pending", neverMade.PlayerStatus)
+	}
 }
