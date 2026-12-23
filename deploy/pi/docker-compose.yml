@@ -15,5 +15,12 @@ services:
       - /var/lib/magicboxie-docker:/var/lib/magicboxie
       # Preserve absolute artwork paths stored by the old magicbox server.
       - /var/lib/magicboxie-docker:/var/lib/magicbox
-      - /content:/content
+      # rslave: if the movie drive is mounted on /content after Docker has
+      # started this container, the mount still shows up inside it, instead
+      # of the app seeing the empty folder underneath ("file not found").
+      - type: bind
+        source: /content
+        target: /content
+        bind:
+          propagation: rslave
     restart: unless-stopped
