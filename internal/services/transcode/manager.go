@@ -324,7 +324,13 @@ func (m *Manager) EnqueuePlayer(movieID uint) {
 		log.Printf("transcode: failed to create player job for movie %d: %v", movieID, err)
 		return
 	}
-	m.db.Model(&movie).Update("player_status", models.PlayerStatusPending)
+	// A movie re-made for a newer PlayerCopyVersion keeps its current copy
+	// "ready" (and its old player_version) until the new one replaces it, so
+	// downloads of the 480p copy keep working while the whole library is
+	// re-made. The new file is written aside and renamed into place.
+	if movie.PlayerStatus != models.PlayerStatusReady {
+		m.db.Model(&movie).Update("player_status", models.PlayerStatusPending)
+	}
 	m.schedule(queuedJob{movieID: movieID, jobType: models.JobTypePlayerTranscode}, playerPriority(movie))
 }
 
@@ -509,7 +515,10 @@ func (m *Manager) processPlayer(ctx context.Context, movieID uint) {
 			"log_tail":    truncate(err.Error(), 4000),
 			"finished_at": finishedAt,
 		})
-		m.db.Model(&movie).Update("player_status", models.PlayerStatusError)
+		// A failed re-make leaves the older copy in place and downloadable.
+		if _, statErr := os.Stat(finalPath); movie.PlayerStatus != models.PlayerStatusReady || statErr != nil {
+			m.db.Model(&movie).Update("player_status", models.PlayerStatusError)
+		}
 		m.hub.Broadcast(events.Event{Type: "job_failed", Data: eventData{
 			"movie_id": movie.ID,
 			"job_id":   job.ID,

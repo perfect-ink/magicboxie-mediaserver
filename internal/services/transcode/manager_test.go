@@ -29,8 +29,19 @@ func TestSweepRemakesPlayerCopiesFromOlderVersions(t *testing.T) {
 
 	gdb.First(&stale, stale.ID)
 	gdb.First(&current, current.ID)
-	if stale.PlayerStatus != models.PlayerStatusPending {
-		t.Errorf("stale copy status = %q, want pending", stale.PlayerStatus)
+	var queued int64
+	gdb.Model(&models.Job{}).Where("movie_id = ? AND type = ?", stale.ID, models.JobTypePlayerTranscode).Count(&queued)
+	if queued != 1 {
+		t.Errorf("stale copy has %d re-make jobs, want 1", queued)
+	}
+	// The old copy stays downloadable until the new one replaces it.
+	if stale.PlayerStatus != models.PlayerStatusReady || stale.PlayerVersion != PlayerCopyVersion-1 {
+		t.Errorf("stale copy = %q v%d while re-made, want ready v%d", stale.PlayerStatus, stale.PlayerVersion, PlayerCopyVersion-1)
+	}
+	m.sweepPlayerCopies()
+	gdb.Model(&models.Job{}).Where("movie_id = ? AND type = ?", stale.ID, models.JobTypePlayerTranscode).Count(&queued)
+	if queued != 1 {
+		t.Errorf("a second sweep queued %d re-make jobs, want still 1", queued)
 	}
 	if current.PlayerStatus != models.PlayerStatusReady {
 		t.Errorf("current copy status = %q, want ready", current.PlayerStatus)
