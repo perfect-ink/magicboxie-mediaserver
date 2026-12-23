@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { movieImageUrl } from "../api/client";
 import { useDeleteMovie, useMovies, useRenameMovie } from "../hooks/useMovies";
-import type { Movie } from "../api/types";
+import { sortMovies, type Movie, type MovieSort } from "../api/types";
 import { MatchPicker } from "../components/MatchPicker";
 import { PageLoader } from "../components/PageLoader";
 
@@ -65,7 +65,15 @@ function AdminMovieRow({ movie }: { movie: Movie }) {
 export function AdminMoviesPage() {
   const { data: movies = [], isLoading } = useMovies();
   const [query, setQuery] = useState("");
-  const filtered = useMemo(() => movies.filter((m) => `${m.title} ${m.originalFilename}`.toLowerCase().includes(query.toLowerCase())), [movies, query]);
+  // Kept in the URL (?sort=added) like the home page's ?view=, so a reload
+  // or a shared link keeps the order. Name is the default.
+  const [params, setParams] = useSearchParams();
+  const sort: MovieSort = params.get("sort") === "added" ? "added" : "name";
+  const setSort = (next: MovieSort) => setParams(next === "name" ? {} : { sort: next }, { replace: true });
+  const filtered = useMemo(
+    () => sortMovies(movies.filter((m) => `${m.title} ${m.originalFilename}`.toLowerCase().includes(query.toLowerCase())), sort),
+    [movies, query, sort],
+  );
 
   if (isLoading) {
     return <PageLoader label="Loading movie library" />;
@@ -75,7 +83,29 @@ export function AdminMoviesPage() {
     <div className="mx-auto max-w-6xl px-4 py-10 sm:px-10">
       <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div><p className="text-xs font-bold uppercase tracking-[.22em] text-[#e50914]">Library management</p><h1 className="mt-2 text-4xl font-black">Movies</h1><p className="mt-2 text-neutral-400">{movies.length} titles in your library</p></div>
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search movies…" className="w-full rounded bg-white/10 px-4 py-3 outline-none ring-1 ring-white/10 focus:ring-white sm:w-72" />
+        <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center">
+          <div role="group" aria-label="Sort movies" className="flex gap-2">
+            {(
+              [
+                ["name", "Name"],
+                ["added", "Date added"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={sort === key}
+                onClick={() => setSort(key)}
+                className={`select-none rounded-full px-4 py-1.5 text-sm font-medium transition ${
+                  sort === key ? "bg-white text-black" : "bg-neutral-800/80 text-neutral-300 hover:bg-neutral-700"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search movies…" aria-label="Search movies" className="w-full rounded bg-white/10 px-4 py-3 outline-none ring-1 ring-white/10 focus:ring-white sm:w-72" />
+        </div>
       </div>
       <div className="overflow-hidden rounded-lg bg-[#1b1b1b] shadow-2xl ring-1 ring-white/10">
         <ul>{filtered.map((movie) => <AdminMovieRow key={movie.id} movie={movie} />)}</ul>

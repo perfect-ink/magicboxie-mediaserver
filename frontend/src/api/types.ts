@@ -124,6 +124,22 @@ export function mapItemToMovie(item: JellyfinItem): Movie {
   };
 }
 
+// Library orderings shared by the home page and the admin Movies list.
+export type MovieSort = "name" | "added";
+
+export function compareMoviesByName(a: Movie, b: Movie): number {
+  return a.title.localeCompare(b.title, undefined, { sensitivity: "base", numeric: true });
+}
+
+// Newest first; ties fall back to name so the order is stable.
+export function compareMoviesByAdded(a: Movie, b: Movie): number {
+  return new Date(b.addedAt).getTime() - new Date(a.addedAt).getTime() || compareMoviesByName(a, b);
+}
+
+export function sortMovies(movies: Movie[], sort: MovieSort): Movie[] {
+  return [...movies].sort(sort === "added" ? compareMoviesByAdded : compareMoviesByName);
+}
+
 // A magicboxie-device Pi that has checked in via POST /devices/register -
 // see GET /api/devices and models.Device's own doc comment (purely for
 // visibility, not access control - there's no pairing/approval step).

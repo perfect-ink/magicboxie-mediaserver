@@ -4,7 +4,7 @@ import { useMovies } from "../hooks/useMovies";
 import { Hero } from "../components/Hero";
 import { PosterCard, isDeviceReady } from "../components/PosterCard";
 import { PosterRow } from "../components/PosterRow";
-import type { Movie } from "../api/types";
+import { sortMovies, type Movie } from "../api/types";
 import { PageLoader } from "../components/PageLoader";
 
 export function HomePage() {
@@ -22,10 +22,8 @@ export function HomePage() {
     const inProgress = all.filter((m) =>
       ["pending", "probing", "needs_transcode", "transcoding"].includes(m.status),
     );
-    const allTitles = [...all].sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
-    const recentlyAdded = [...all].sort(
-      (a, b) => new Date(b.addedAt).getTime() - new Date(a.addedAt).getTime(),
-    );
+    const allTitles = sortMovies(all, "name");
+    const recentlyAdded = sortMovies(all, "added");
 
     // TMDB has no single "kids" genre, so Animation/Family (its closest
     // equivalents) are folded into one "Kids" row instead of two separate
