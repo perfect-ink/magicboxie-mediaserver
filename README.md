@@ -28,6 +28,15 @@ The player is offline most of the time. Whenever it is on the home Wi-Fi it
 checks in with this server at `http://magicboxie.local`, registers itself and
 downloads any movies it doesn't have yet. Deploy each repo only to its own Pi.
 
+## Published image
+
+`make release` tests, then moves the `release` branch, which makes GitHub
+Actions build the image for Intel/AMD and ARM and push it to
+`ghcr.io/perfect-ink/magicboxie-mediaserver/prod` with the version from
+`frontend/package.json`. The Home Cloud store installs that image, which is
+private for now. It doesn't change what runs on the Raspberry Pi; `make deploy`
+does that.
+
 ## Downloading movies
 
 Each movie's page has a **Download** button that saves the full-quality file

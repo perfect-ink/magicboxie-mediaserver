@@ -6,7 +6,7 @@ URL := $(if $(MAGICBOXIE_URL),$(MAGICBOXIE_URL),http://localhost:8080)
 
 # Raspberry Pi deployment builds and runs through Docker Compose.
 
-.PHONY: default build build-local build-web build-go run run-local dev restart deploy publish open test test-docker tidy setup pi-setup pi-install pi-run pi-logs
+.PHONY: default build build-local build-web build-go run run-local dev restart deploy publish release open test test-docker tidy setup pi-setup pi-install pi-run pi-logs
 
 # Keep the no-argument workflow aligned with `make dev`.
 default: dev
@@ -97,6 +97,23 @@ deploy:
 # with MAGICBOXIE_SSH_TARGET=user@host when needed.
 publish:
 	./scripts/pi-publish.sh
+
+VERSION = $(shell node -p "require('./frontend/package.json').version")
+PART ?= patch
+
+# Test, bump the version in frontend/package.json (PART=patch|minor) if it's
+# already released, and publish the image to GHCR through the release branch.
+# This doesn't touch the Pi.
+release:
+	@test "$$(git branch --show-current)" = main && test -z "$$(git status --porcelain)" || { echo "Run this on a clean main."; exit 1; }
+	git pull --ff-only origin main
+	$(MAKE) test
+	@if git ls-remote --exit-code --tags origin "refs/tags/v$(VERSION)" >/dev/null; then \
+		(cd frontend && npm version $(PART) --no-git-tag-version) \
+		&& git commit -am "Release v$$(node -p "require('./frontend/package.json').version")"; \
+	fi
+	git push origin main
+	git push origin main:release
 
 # Complete Raspberry Pi setup, using Docker behind the existing nginx proxy. Run on the Pi itself.
 setup:
